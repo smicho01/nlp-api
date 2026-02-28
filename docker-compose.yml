@@ -1,0 +1,40 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg13
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: student
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: mscstudents
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U student -d mscstudents"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  embedding-api:
+    build: .
+    #image: msc-embedding-api
+    container_name: embedding-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # IMPORTANT: inside Docker, localhost would be the container itself
+      DATABASE_URL: postgresql://student:password@postgres:5432/mscstudents
+    ports:
+      - "9050:9050"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
