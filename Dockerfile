@@ -16,4 +16,4 @@ COPY . /app
 
 EXPOSE 9050
 
-CMD ["gunicorn", "app:app", "--bind", "0.0.0.0:9050", "--workers", "2", "--threads", "4", "--timeout", "120"]
+CMD ["gunicorn", "app:app", "--bind", "0.0.0.0:9050", "--workers", "4", "--threads", "4", "--timeout", "120"]

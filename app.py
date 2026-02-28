@@ -8,10 +8,18 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 
+# Suppress noisy third-party loggers
+logging.getLogger('werkzeug').setLevel(logging.WARNING)
+logging.getLogger('transformers').setLevel(logging.WARNING)
+logging.getLogger('httpcore').setLevel(logging.WARNING)
+logging.getLogger('httpx').setLevel(logging.WARNING)
+
 from flask import Flask, request, jsonify
 from functools import wraps
 import os
 from flask_cors import CORS
+import transformers
+transformers.logging.set_verbosity_error()
 
 import apputils as au
 
@@ -43,13 +51,7 @@ def token_required(f):
 
 @app.route("/healthcheck", methods=["GET"])
 def healthcheck():
-    return jsonify(
-         {
-            "status": "HEALTHY",
-            "embedding_model": os.getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text"),
-            "ollama_base_url": os.getenv("OLLAMA_BASE_URL"),
-        }
-    ), 200
+    return jsonify({"status": "OK"}), 200
 
 
 @app.route("/embedding", methods=["POST"])
@@ -119,7 +121,8 @@ def search_embedding_store():
 def check_if_text_is_english():
     data = request.get_json(silent=True) or {}
     text = str(data.get("text", ""))
-    return jsonify({"valid": au.check_text(text)}), 200
+    check_toxicity = data.get("check_toxicity")  # None if not provided
+    return jsonify({"valid": au.check_text(text, check_toxicity=check_toxicity)}), 200
 
 
 @app.route("/toxicity", methods=["POST"])

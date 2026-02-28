@@ -1,29 +1,17 @@
-import logging
 import os
+import logging
 from functools import lru_cache
 from typing import List
 
-import requests
 from transformers import pipeline
 from sentence_transformers import SentenceTransformer
 
 
 logger = logging.getLogger(__name__)
 
-# ── Ollama config (embeddings only) ──────────────────────────────────────────
-OLLAMA_BASE_URL        = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-OLLAMA_EMBED_MODEL     = os.getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text")
-OLLAMA_TIMEOUT_CONNECT = float(os.getenv("OLLAMA_TIMEOUT_CONNECT", "3"))
-OLLAMA_TIMEOUT_READ    = float(os.getenv("OLLAMA_TIMEOUT_READ", "30"))
-
-
-class EmbeddingError(RuntimeError):
-    pass
-
-
-@lru_cache(maxsize=1)
-def _get_http_session() -> requests.Session:
-    return requests.Session()
+LANG_CONFIDENCE_THRESHOLD = float(os.getenv("LANG_CONFIDENCE_THRESHOLD", "0.5"))
+TOXICITY_SCORE_THRESHOLD = float(os.getenv("TOXICITY_SCORE_THRESHOLD", "0.8"))
+CHECK_TOXICITY_DEFAULT = os.getenv("CHECK_TOXICITY_DEFAULT", "true").lower() in ("true", "1", "yes")
 
 @lru_cache(maxsize=1)
 def get_embedding_model():
@@ -42,7 +30,6 @@ def generate_embedding(text: str) -> List[float]:
     logger.info("Embedding OK | dimensions=%d", len(embedding))
     return embedding
 
-# ── HuggingFace local models: classification ──────────────────────────────────
 @lru_cache(maxsize=1)
 def get_lang_identifier():
     logger.info("Loading language detection model...")
@@ -58,22 +45,27 @@ def get_toxicity_classifier():
 def is_english(text: str) -> bool:
     if not text or not text.strip():
         return False
-    # Truncate to first 512 chars — model works better on shorter text
     sample = text[:512]
     result = get_lang_identifier()(sample)
     label = result[0]["label"]
     score = result[0]["score"]
     logger.debug("Language | label=%s | score=%.4f", label, score)
-    # Accept english with lower confidence threshold
-    return label == "en" and score > 0.5
+    return label == "en" and score > LANG_CONFIDENCE_THRESHOLD
 
 
-def check_text(text: str) -> bool:
-    logger.info("check_text | preview=%r", text[:80])
+def check_text(text: str, check_toxicity: bool = None) -> bool:
+    if check_toxicity is None:
+        check_toxicity = CHECK_TOXICITY_DEFAULT
+    
+    logger.info("check_text | preview=%r | check_toxicity=%s", text[:80], check_toxicity)
 
     if not is_english(text):
         logger.info("check_text → rejected (non-English)")
         return False
+
+    if not check_toxicity:
+        logger.info("check_text → passed (toxicity check skipped)")
+        return True
 
     result = get_toxicity_classifier()(text)
     label = result[0]["label"].lower()
@@ -81,9 +73,7 @@ def check_text(text: str) -> bool:
 
     logger.debug("Toxicity | label=%s | score=%.4f", label, score)
 
-    # toxic-bert: label=toxic means it thinks it's toxic, score is confidence
-    # Only reject if BOTH label is toxic AND confidence is high
-    if label == "toxic" and score > 0.8:
+    if label == "toxic" and score > TOXICITY_SCORE_THRESHOLD:
         logger.warning("check_text → rejected | label=%s | score=%.4f", label, score)
         return False
 
@@ -97,7 +87,6 @@ def get_text_toxicity_score(text: str) -> float:
     result = get_toxicity_classifier()(text)
     label = result[0]["label"].lower()
     score = float(result[0]["score"])
-    # Normalize: if label is toxic, score is toxicity. If not_toxic, invert it.
     toxicity = score if label == "toxic" else 1.0 - score
     logger.info("Toxicity score | label=%s | raw_score=%.4f | toxicity=%.4f", label, score, toxicity)
     return toxicity

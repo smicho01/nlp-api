@@ -38,6 +38,6 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-            docker.io/sever3d/hugginface-embedding-api:${{ env.TAG }}
-            docker.io/sever3d/hugginface-embedding-api:latest-branch
+            docker.io/sever3d/nlp-api:${{ env.TAG }}
+            docker.io/sever3d/nlp-api:latest
           platforms: linux/amd64,linux/arm64

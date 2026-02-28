@@ -1,55 +1,99 @@
-name: Semver Build and Publish DockerHub
-# Action will add tag depending on the Pull Request label (major, minor, patch , skip-release)
-# Will push image to docker hub (master branch) and produce tags: `latest` and tag e.g. `0.0.1`
-# Images will be produced both for AMD and ARM chips
+name: Release - Semver Tag and Push to DockerHub
+
 on:
   pull_request:
-    types: [ closed ]
+    types: [closed]
 
 jobs:
-  semver_push_dockerhub:
-    permissions:
-      contents: write
-    name: Semver tag and push AMD and ARM to GitHub
+  release:
     if: |
       github.event.pull_request.merged == true &&
       contains(github.event.pull_request.labels.*.name, 'skip-release') == false
+    
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+
     steps:
-      - name: Check out the repo
+      - name: Checkout code
         uses: actions/checkout@v4
 
-      ##### Semantically tag repository and return given tag
-      # Label can be : major,minor,patch or skip-release
-      - name: Parse the SemVer label (semver)
-        id: label
-        uses: UKHomeOffice/match-label-action@v1
-        with:
-          labels: minor,major,patch
-          mode: singular
+      - name: Determine version increment
+        id: version
+        run: |
+          if [[ "${{ contains(github.event.pull_request.labels.*.name, 'major') }}" == "true" ]]; then
+            echo "increment=major" >> $GITHUB_OUTPUT
+          elif [[ "${{ contains(github.event.pull_request.labels.*.name, 'patch') }}" == "true" ]]; then
+            echo "increment=patch" >> $GITHUB_OUTPUT
+          else
+            echo "increment=minor" >> $GITHUB_OUTPUT
+          fi
 
-      - name: Calculate SemVer value (semver)
-        id: calculate
-        uses: UKHomeOffice/semver-calculate-action@v1
-        with:
-          increment: ${{ steps.label.outputs.matchedLabels }}
-          github_token:  ${{ secrets.GITHUB_TOKEN }}
-          default_to_highest: true
+      - name: Get latest semver tag
+        id: latest_tag
+        run: |
+          LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "0.0.0")
+          echo "tag=${LATEST_TAG#v}" >> $GITHUB_OUTPUT
 
-      - name: Tag Repository (semver)
-        uses: UKHomeOffice/semver-tag-action@v3
-        with:
-          tag: ${{ steps.calculate.outputs.version }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          move_major_tag: ${{ inputs.moveMajor || 'true' }}
+      - name: Calculate next version
+        id: next_version
+        run: |
+          CURRENT="${{ steps.latest_tag.outputs.tag }}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
+          
+          case "${{ steps.version.outputs.increment }}" in
+            major)
+              MAJOR=$((MAJOR + 1))
+              MINOR=0
+              PATCH=0
+              ;;
+            minor)
+              MINOR=$((MINOR + 1))
+              PATCH=0
+              ;;
+            patch)
+              PATCH=$((PATCH + 1))
+              ;;
+          esac
+          
+          NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          echo "version=${NEW_VERSION}" >> $GITHUB_OUTPUT
+          echo "Calculated version: ${NEW_VERSION}"
 
-      - name: Publish image to Docker
-        uses: UKHomeOffice/sas-github-workflows/.github/actions/docker-publish@v2
-        with:
-          registry: docker.io
-          username: ${{ secrets.DOCKER_USER_NAME || secrets.QUAY_ROBOT_USER_NAME }}
-          password: ${{ secrets.DOCKER_PASSWORD || secrets.QUAY_ROBOT_TOKEN }}
-          tag: ${{ steps.calculate.outputs.version }}
-          tag_latest: ${{ github.base_ref == 'master' }}
-          image: sever3d/hugginface-embedding-api
+      - name: Create Git tag
+        run: |
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          git tag v${{ steps.next_version.outputs.version }}
+          git push origin v${{ steps.next_version.outputs.version }}
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USER_NAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ secrets.DOCKER_USER_NAME }}/nlp-api:${{ steps.next_version.outputs.version }}
+            ${{ secrets.DOCKER_USER_NAME }}/nlp-api:latest
+          platforms: linux/amd64,linux/arm64
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: v${{ steps.next_version.outputs.version }}
+          body: |
+            Released version ${{ steps.next_version.outputs.version }}
+            Image: `${{ secrets.DOCKER_USER_NAME }}/nlp-api:${{ steps.next_version.outputs.version }}`
+          draft: false
+          prerelease: false
