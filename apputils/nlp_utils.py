@@ -90,3 +90,21 @@ def get_text_toxicity_score(text: str) -> float:
     toxicity = score if label == "toxic" else 1.0 - score
     logger.info("Toxicity score | label=%s | raw_score=%.4f | toxicity=%.4f", label, score, toxicity)
     return toxicity
+
+def warm_cache():
+    """Pre-load all models on startup to avoid cold starts"""
+    logger.info("Pre-warming model cache...")
+    try:
+        get_embedding_model()
+        logger.info("✓ Embedding model loaded")
+        get_lang_identifier()
+        logger.info("✓ Language detector loaded")
+        get_toxicity_classifier()
+        logger.info("✓ Toxicity classifier loaded")
+        logger.info("Model cache warmed up - ready for requests")
+    except Exception as e:
+        logger.error("Error warming cache: %s", e)
+
+
+# Pre-warm on module import
+warm_cache()

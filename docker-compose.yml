@@ -3,7 +3,7 @@ version: "3.9"
 services:
   postgres:
     image: pgvector/pgvector:pg13
-    container_name: postgres
+    container_name: postgres-nlp
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
